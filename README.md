@@ -66,7 +66,7 @@ clawgs extract --tool auto --cwd "$PWD"
 # Run the live stdio daemon
 clawgs emit --stdio
 
-# Optional: let Claude Code hooks wake a tmux-emit daemon
+# Optional (0.3.0 / source build): let Claude Code hooks wake a tmux-emit daemon
 clawgs claude-hook-notify < hook-event.json
 ```
 
@@ -90,6 +90,10 @@ Add `clawgs` as a dependency:
 [dependencies]
 clawgs = "0.3"
 ```
+
+`0.3` is not on crates.io yet (only `0.2.0` is published); until it is, use a
+path dependency on a source checkout, for example
+`clawgs = { path = "../clawgs" }`.
 
 Parse a JSONL string into a typed snapshot:
 
@@ -127,7 +131,7 @@ assert_eq!(restored.schema_version, "clawgs.v2");
 
 ### Transcript Discovery
 
-`clawgs extract --tool auto --cwd "$PWD"` resolves checked-in schemas from local
+`clawgs extract --tool auto --cwd "$PWD"` resolves a transcript from local
 tool logs only. Pass `--input` when you already know the transcript path or when
 the transcript lives outside the default Claude/Codex locations.
 
@@ -146,9 +150,10 @@ the newest matching rollout by reverse date/path order. Empty files, malformed
 first lines, non-`session_meta` first lines, non-numeric date folders, and
 non-`rollout-*.jsonl` files are ignored.
 
-When multiple live sessions point at the same cwd, the tmux emitter remembers
-claimed transcript paths and asks discovery for the next matching file instead
-of reusing the same transcript for another pane. If `HOME` is unset or no
+When multiple live sessions share the same tool and cwd, the emit engine does
+not guess: a session without an existing transcript claim gets no transcript
+context (it falls back to terminal text) rather than sharing another pane's
+transcript, and `session_deltas` marks it `transcript_ambiguous`. If `HOME` is unset or no
 candidate matches, discovery returns the same "no transcript JSONL found" error
 and the direct `--input` path remains the escape hatch.
 
@@ -207,7 +212,11 @@ The current published crate is `0.2.0`. On lean hosts without system OpenSSL and
 `pkg-config`, `0.2.0` can fail to build because it links the default
 `native-tls` backend. The fix (pure-Rust `rustls-tls`, no OpenSSL) ships in
 `0.3.0`; once `0.3.0` is published, the portable one-liner that needs no system
-OpenSSL is `cargo install clawgs --version 0.3.0 --locked`. A verified
+OpenSSL is `cargo install clawgs --version 0.3.0 --locked`. This README
+documents the current `0.3.0` tree: `claude-hook-notify`, `defaults --pretty`,
+the Grok backend, `session_deltas`, `extract_jsonl_str`, and `Deserialize` on
+the output types are not in the published `0.2.0`, so build from source to use
+them until `0.3.0` ships. A verified
 clean-install transcript lives in
 [docs/INSTALL.md](https://github.com/build000r/clawgs/blob/main/docs/INSTALL.md).
 
@@ -323,9 +332,10 @@ bash scripts/smoke_tmux_live.sh
 ```
 
 The smoke script skips clearly when `tmux` is unavailable. When `tmux` exists,
-it creates a private tmux server/session and notify socket, runs `tmux-emit
---once` with thought generation disabled, verifies `hello` and `sync_result`
-NDJSON output with at least one seen session, and cleans up. It is intentionally
+it creates a private tmux server/session and notify socket, runs the `tmux-emit`
+daemon on that socket with thought generation disabled, verifies `hello` and
+`sync_result` NDJSON output with at least one seen session, sends a
+`tmux-notify` and verifies the notify-triggered `sync_result`, and cleans up. It is intentionally
 not part of `cargo test`.
 
 ### `clawgs tmux-notify`
@@ -479,7 +489,10 @@ target/release/clawgs demo extract --tool codex --max-actions 5
 
 ### `tmux list-panes failed`
 
-Make sure tmux is installed and a server is running before using the live pane scanner.
+A missing tmux server is not an error; the scan just finds no panes. This
+error means tmux itself returned an error, while `failed to run tmux
+list-panes` means the binary was not found. Install tmux or point
+`CLAWGS_TMUX_BIN` at it.
 
 ```bash
 tmux ls
@@ -492,7 +505,7 @@ target/release/clawgs tmux-emit --once
 - The built-in demo corpus is representative, not exhaustive.
 - `tmux-emit` and `tmux-notify` are Unix/tmux-centric; they are not a cross-platform pane abstraction.
 - crates.io is the only published distribution channel so far; Homebrew, npm, PyPI, and a curl installer are not wired up yet.
-- Live thought emission can use external backends if you choose them; the repo does not pretend those calls are offline.
+- Live thought emission (`emit --stdio`, `tmux-emit`) is on by default and calls an external backend picked from the environment (OpenRouter when `OPENROUTER_API_KEY` is set, otherwise a `grok` binary on `PATH`); set `"enabled": false` in the thought config to keep it local. The repo does not pretend those calls are offline.
 
 ## Release Process
 
@@ -514,7 +527,7 @@ No. It is a normalizer and protocol layer. It turns verbose session state into s
 
 No. It uses the checked-in sanitized corpus in [examples/demo](https://github.com/build000r/clawgs/tree/main/examples/demo).
 
-### Does `demo emit` call OpenRouter, Claude, or Codex?
+### Does `demo emit` call OpenRouter or Grok?
 
 No. The demo replay is local and self-contained. Live `emit` behavior is where backend selection matters.
 
